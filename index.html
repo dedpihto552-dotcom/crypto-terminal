@@ -11,14 +11,16 @@
   button.active { background:#2962ff; color:#fff; }
   .group { display:flex; gap:4px; background:#131722; padding:2px; border-radius:8px; }
   #wrap { position:relative; width:100%; flex:1; overflow:hidden; }
-  #chart-container { position:absolute; inset:0; }
+  #chart-container { position:absolute; inset:0; touch-action: none; /* Отключаем скролл для рисования */ }
   #overlay { position:absolute; inset:0; pointer-events:none; touch-action:none; }
+  
   #info-box { position:absolute; top:10px; right:10px; z-index:5; padding:8px 12px; border-radius:6px; background:rgba(30,34,45,0.95); font-size:12px; border:1px solid #2a2e39; display:flex; flex-direction:column; gap:4px; min-width:170px; pointer-events:none; }
   .info-row { display:flex; justify-content:space-between; gap:10px; align-items:center; }
   .badge { padding:2px 6px; border-radius:4px; font-weight:bold; font-size:10px; text-transform:uppercase; }
   .badge.buy { background:#26a69a; color:#fff; }
   .badge.sell { background:#ef5350; color:#fff; }
   .badge.neutral { background:#787b86; color:#fff; }
+  
   #news-box { position:absolute; bottom:10px; left:10px; right:10px; z-index:5; padding:10px; border-radius:6px; background:rgba(30,34,45,0.95); font-size:11px; border:1px solid #2a2e39; display:none; flex-direction:column; gap:4px; max-height:120px; overflow-y:auto; }
   #news-title { font-weight:bold; color:#f0b90b; margin-bottom:2px; display:flex; justify-content:space-between;}
 </style>
@@ -101,9 +103,56 @@ function save() { localStorage.setItem('drawings', JSON.stringify(drawings)); }
 function fitOverlay() { const r = chartContainer.getBoundingClientRect(); overlay.width = r.width * devicePixelRatio; overlay.height = r.height * devicePixelRatio; overlay.style.width = r.width + 'px'; overlay.style.height = r.height + 'px'; ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); redraw(); }
 function redraw() { const r = chartContainer.getBoundingClientRect(); ctx.clearRect(0,0,r.width,r.height); const ts = chart.timeScale(); ctx.strokeStyle = '#f0b90b'; ctx.lineWidth = 2; for (const d of drawings) { const x1 = ts.timeToCoordinate(d.time1), y1 = candleSeries.priceToCoordinate(d.price1); const x2 = ts.timeToCoordinate(d.time2), y2 = candleSeries.priceToCoordinate(d.price2); if (x1==null||y1==null||x2==null||y2==null) continue; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); } if (pending && pending.time1) { const x = ts.timeToCoordinate(pending.time1), y = candleSeries.priceToCoordinate(pending.price1); if (x!=null&&y!=null){ ctx.fillStyle='#f0b90b'; ctx.beginPath(); ctx.arc(x,y,5,0,Math.PI*2); ctx.fill(); } } }
 chart.timeScale().subscribeVisibleLogicalRangeChange(redraw); window.addEventListener('resize', fitOverlay); setTimeout(fitOverlay, 200);
+
+// --- ИСПРАВЛЕННЫЙ БЛОК РИСОВАНИЯ ДЛЯ ПЛАНШЕТА ---
 overlay.style.pointerEvents = 'none';
-chartContainer.addEventListener('pointerdown', (e) => { if (!drawMode) return; const rect = chartContainer.getBoundingClientRect(); const x = e.clientX - rect.left; const y = e.clientY - rect.top; const time = chart.timeScale().coordinateToTime(x); const price = candleSeries.coordinateToPrice(y); if (time === null || price === null) return; if (!pending) { pending = { time1: time, price1: price }; redraw(); } else { pending.time2 = time; pending.price2 = price; drawings.push(pending); pending = null; save(); redraw(); } });
-document.getElementById('drawBtn').onclick = (e) => { drawMode = !drawMode; e.target.classList.toggle('active', drawMode); overlay.style.pointerEvents = drawMode ? 'auto' : 'none'; pending = null; redraw(); };
+
+function handleDraw(e) {
+  if (!drawMode) return;
+  e.preventDefault(); // Останавливаем скролл и зум графика во время рисования
+  e.stopPropagation();
+
+  // Получаем координаты касания
+  let clientX, clientY;
+  if (e.touches && e.touches.length > 0) {
+    clientX = e.touches[0].clientX;
+    clientY = e.touches[0].clientY;
+  } else {
+    clientX = e.clientX;
+    clientY = e.clientY;
+  }
+
+  const rect = chartContainer.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  
+  const time = chart.timeScale().coordinateToTime(x);
+  const price = candleSeries.coordinateToPrice(y);
+  
+  if (time === null || price === null) return;
+
+  if (!pending) {
+    pending = { time1: time, price1: price };
+    redraw();
+  } else {
+    pending.time2 = time; pending.price2 = price;
+    drawings.push(pending); pending = null; save(); redraw();
+  }
+}
+
+// Вешаем обработчики на сам контейнер графика
+chartContainer.addEventListener('touchstart', handleDraw, { passive: false });
+chartContainer.addEventListener('mousedown', handleDraw);
+
+document.getElementById('drawBtn').onclick = (e) => {
+  drawMode = !drawMode;
+  e.target.classList.toggle('active', drawMode);
+  // Меняем прозрачность оверлея: если режим рисования включен, он ловит касания
+  overlay.style.pointerEvents = drawMode ? 'auto' : 'none';
+  chartContainer.style.touchAction = drawMode ? 'none' : 'auto'; // Блокируем скролл графика пальцем
+  pending = null; redraw();
+};
+
 document.getElementById('clearBtn').onclick = () => { if (confirm('Удалить рисунки?')) { drawings = []; pending = null; save(); redraw(); } };
 document.getElementById('zoomInBtn').onclick = () => { const ts = chart.timeScale(); const range = ts.getVisibleLogicalRange(); if (range) { const center = (range.from + range.to) / 2; ts.setVisibleLogicalRange({ from: center - (center - range.from)*0.7, to: center + (range.to - center)*0.7 }); } };
 document.getElementById('zoomOutBtn').onclick = () => { const ts = chart.timeScale(); const range = ts.getVisibleLogicalRange(); if (range) { const center = (range.from + range.to) / 2; ts.setVisibleLogicalRange({ from: center - (center - range.from)*1.4, to: center + (range.to - center)*1.4 }); } };
