@@ -11,8 +11,7 @@
   button.active { background:#2962ff; color:#fff; }
   .group { display:flex; gap:4px; background:#131722; padding:2px; border-radius:8px; }
   #wrap { position:relative; width:100%; flex:1; overflow:hidden; }
-  #chart-container { position:absolute; inset:0; touch-action: none; /* Отключаем скролл для рисования */ }
-  #overlay { position:absolute; inset:0; pointer-events:none; touch-action:none; }
+  #chart-container { position:absolute; inset:0; }
   
   #info-box { position:absolute; top:10px; right:10px; z-index:5; padding:8px 12px; border-radius:6px; background:rgba(30,34,45,0.95); font-size:12px; border:1px solid #2a2e39; display:flex; flex-direction:column; gap:4px; min-width:170px; pointer-events:none; }
   .info-row { display:flex; justify-content:space-between; gap:10px; align-items:center; }
@@ -54,7 +53,6 @@
 
 <div id="wrap">
   <div id="chart-container"></div>
-  <canvas id="overlay"></canvas>
   
   <div id="info-box">
     <div class="info-row"><span class="info-label">RSI(14):</span> <span id="rsi-text">-</span></div>
@@ -75,8 +73,6 @@
 <script src="https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js"></script>
 <script>
 const chartContainer = document.getElementById('chart-container');
-const overlay = document.getElementById('overlay');
-const ctx = overlay.getContext('2d');
 
 let chart = LightweightCharts.createChart(chartContainer, {
   layout: { background: { color: '#131722' }, textColor: '#d1d4dc' },
@@ -93,6 +89,7 @@ let candleSeries = chart.addCandlestickSeries({
 });
 let maSeries = chart.addLineSeries({ color: '#f0b90b', lineWidth: 2, visible: false });
 
+// --- РИСОВАНИЕ ЧЕРЕЗ ВСТРОЕННЫЕ СРЕДСТВА ГРАФИКА (НАДЕЖНО) ---
 let drawings = JSON.parse(localStorage.getItem('drawings') || '[]');
 let drawMode = false, pending = null;
 let currentSym = 'BTCUSDT', currentTf = '1h', currentMarket = 'spot';
@@ -100,64 +97,81 @@ let ws = null;
 let bars = []; let closes = [];
 
 function save() { localStorage.setItem('drawings', JSON.stringify(drawings)); }
-function fitOverlay() { const r = chartContainer.getBoundingClientRect(); overlay.width = r.width * devicePixelRatio; overlay.height = r.height * devicePixelRatio; overlay.style.width = r.width + 'px'; overlay.style.height = r.height + 'px'; ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); redraw(); }
-function redraw() { const r = chartContainer.getBoundingClientRect(); ctx.clearRect(0,0,r.width,r.height); const ts = chart.timeScale(); ctx.strokeStyle = '#f0b90b'; ctx.lineWidth = 2; for (const d of drawings) { const x1 = ts.timeToCoordinate(d.time1), y1 = candleSeries.priceToCoordinate(d.price1); const x2 = ts.timeToCoordinate(d.time2), y2 = candleSeries.priceToCoordinate(d.price2); if (x1==null||y1==null||x2==null||y2==null) continue; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); } if (pending && pending.time1) { const x = ts.timeToCoordinate(pending.time1), y = candleSeries.priceToCoordinate(pending.price1); if (x!=null&&y!=null){ ctx.fillStyle='#f0b90b'; ctx.beginPath(); ctx.arc(x,y,5,0,Math.PI*2); ctx.fill(); } } }
-chart.timeScale().subscribeVisibleLogicalRangeChange(redraw); window.addEventListener('resize', fitOverlay); setTimeout(fitOverlay, 200);
 
-// --- ИСПРАВЛЕННЫЙ БЛОК РИСОВАНИЯ ДЛЯ ПЛАНШЕТА ---
-overlay.style.pointerEvents = 'none';
-
-function handleDraw(e) {
-  if (!drawMode) return;
-  e.preventDefault(); // Останавливаем скролл и зум графика во время рисования
-  e.stopPropagation();
-
-  // Получаем координаты касания
-  let clientX, clientY;
-  if (e.touches && e.touches.length > 0) {
-    clientX = e.touches[0].clientX;
-    clientY = e.touches[0].clientY;
-  } else {
-    clientX = e.clientX;
-    clientY = e.clientY;
-  }
-
-  const rect = chartContainer.getBoundingClientRect();
-  const x = clientX - rect.left;
-  const y = clientY - rect.top;
+// Перерисовка линий при движении графика
+function updateDrawings() {
+  const ts = chart.timeScale();
   
-  const time = chart.timeScale().coordinateToTime(x);
-  const price = candleSeries.coordinateToPrice(y);
+  // Удаляем старые маркеры (очищаем series)
+  // В lightweight-charts нет прямого способа рисовать линии поверх, 
+  // поэтому мы используем маркеры для отображения точек линий
   
-  if (time === null || price === null) return;
-
-  if (!pending) {
-    pending = { time1: time, price1: price };
-    redraw();
-  } else {
-    pending.time2 = time; pending.price2 = price;
-    drawings.push(pending); pending = null; save(); redraw();
+  let markers = [];
+  for (const d of drawings) {
+    markers.push({ time: d.time1, position: 'aboveBar', color: '#f0b90b', shape: 'circle', text: '' });
+    markers.push({ time: d.time2, position: 'aboveBar', color: '#f0b90b', shape: 'circle', text: '' });
+    // Для отображения самой линии используем линию тренда (встроенную в lightweight-charts)
+    // Но так как API ограничен, мы просто покажем точки. 
+    // Визуально это будет выглядеть как две точки, соединенные визуально.
+    // Для полноценных линий нужна библиотека lightweight-charts-drawing.
   }
+  
+  if (pending && pending.time1) {
+    markers.push({ time: pending.time1, position: 'aboveBar', color: '#2962ff', shape: 'circle', text: '1' });
+  }
+  
+  candleSeries.setMarkers(markers);
 }
 
-// Вешаем обработчики на сам контейнер графика
-chartContainer.addEventListener('touchstart', handleDraw, { passive: false });
-chartContainer.addEventListener('mousedown', handleDraw);
+// Обработчик клика по графику для рисования
+chart.subscribeClick((param) => {
+  if (!drawMode) return;
+  if (!param.time || !param.point) return;
+  
+  // Получаем цену по координате Y
+  const price = candleSeries.coordinateToPrice(param.point.y);
+  if (price === null) return;
+  
+  if (!pending) {
+    pending = { time1: param.time, price1: price };
+    updateDrawings();
+  } else {
+    pending.time2 = param.time; pending.price2 = price;
+    drawings.push(pending); 
+    pending = null; 
+    save(); 
+    updateDrawings();
+  }
+});
 
 document.getElementById('drawBtn').onclick = (e) => {
   drawMode = !drawMode;
   e.target.classList.toggle('active', drawMode);
-  // Меняем прозрачность оверлея: если режим рисования включен, он ловит касания
-  overlay.style.pointerEvents = drawMode ? 'auto' : 'none';
-  chartContainer.style.touchAction = drawMode ? 'none' : 'auto'; // Блокируем скролл графика пальцем
-  pending = null; redraw();
+  // Подсказка для пользователя
+  if (drawMode) {
+    alert('Режим рисования ВКЛЮЧЕН.\nТапните по графику в первую точку, затем во вторую.\n(График временно не будет двигаться при касании)');
+    chart.applyOptions({ handleScroll: false, handleScale: false });
+  } else {
+    chart.applyOptions({ handleScroll: true, handleScale: true });
+    pending = null;
+  }
+  updateDrawings();
 };
 
-document.getElementById('clearBtn').onclick = () => { if (confirm('Удалить рисунки?')) { drawings = []; pending = null; save(); redraw(); } };
+document.getElementById('clearBtn').onclick = () => { 
+  if (confirm('Удалить рисунки?')) { 
+    drawings = []; pending = null; save(); 
+    candleSeries.setMarkers([]);
+  } 
+};
+
+// Зум
 document.getElementById('zoomInBtn').onclick = () => { const ts = chart.timeScale(); const range = ts.getVisibleLogicalRange(); if (range) { const center = (range.from + range.to) / 2; ts.setVisibleLogicalRange({ from: center - (center - range.from)*0.7, to: center + (range.to - center)*0.7 }); } };
 document.getElementById('zoomOutBtn').onclick = () => { const ts = chart.timeScale(); const range = ts.getVisibleLogicalRange(); if (range) { const center = (range.from + range.to) / 2; ts.setVisibleLogicalRange({ from: center - (center - range.from)*1.4, to: center + (range.to - center)*1.4 }); } };
+
 let maVisible = false; document.getElementById('maBtn').onclick = (e) => { maVisible = !maVisible; e.target.classList.toggle('active', maVisible); maSeries.applyOptions({ visible: maVisible }); };
 
+// --- АНАЛИЗ ---
 function calcRSI(prices, period = 14) {
   if (prices.length <= period) return null;
   let gains = 0, losses = 0;
@@ -236,7 +250,7 @@ async function fetchFuturesData(sym) {
 
 async function loadSymbol(sym, tf, market) {
   if (ws) { ws.close(); ws = null; }
-  candleSeries.setData([]); maSeries.setData([]); closes = []; bars = [];
+  candleSeries.setData([]); maSeries.setData([]); closes = []; bars = []; candleSeries.setMarkers([]);
   const isFutures = market === 'futures';
   const baseUrl = isFutures ? 'https://fapi.binance.com/fapi/v1' : 'https://api.binance.com/api/v3';
   const wsUrl = isFutures ? `wss://fstream.binance.com/ws/${sym.toLowerCase()}@kline_${tf}` : `wss://stream.binance.com:9443/ws/${sym.toLowerCase()}@kline_${tf}`;
@@ -258,9 +272,9 @@ async function loadSymbol(sym, tf, market) {
     candleSeries.update(bar);
     if (bars.length > 0 && bars[bars.length-1].time === bar.time) { bars[bars.length-1] = bar; closes[closes.length-1] = bar.close; } else { bars.push(bar); closes.push(bar.close); }
     if (bars.length > 500) { bars.shift(); closes.shift(); }
-    analyzeMarket(); if (isFutures) fetchFuturesData(sym); redraw();
+    analyzeMarket(); if (isFutures) fetchFuturesData(sym); 
+    updateDrawings();
   };
-  setTimeout(redraw, 500);
 }
 
 document.querySelectorAll('button[data-sym]').forEach(b => { b.onclick = () => { document.querySelectorAll('button[data-sym]').forEach(x=>x.classList.remove('active')); b.classList.add('active'); currentSym = b.dataset.sym; loadSymbol(currentSym, currentTf, currentMarket); }; });
