@@ -3,143 +3,223 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Крипто-Терминал</title>
+<title>Крипто-Терминал REVERSAL</title>
 <style>
-  html, body { margin:0; padding:0; height:100%; background:#131722; color:#d1d4dc; font-family: system-ui, sans-serif; overflow:hidden; }
+  html, body { margin:0; padding:0; height:100vh; background:#131722; color:#d1d4dc; font-family: system-ui, sans-serif; overflow:hidden; display:flex; flex-direction:column; }
   #toolbar { display:flex; gap:6px; padding:8px; align-items:center; flex-wrap:wrap; background:#1e222d; }
-  #toolbar button { padding:8px 14px; border:none; border-radius:6px; background:#2a2e39; color:#d1d4dc; font-size:14px; }
-  #toolbar button.active { background:#2962ff; color:#fff; }
-  #signal { margin-left:auto; padding:6px 12px; border-radius:6px; background:#2a2e39; font-size:13px; }
-  #wrap { position:relative; width:100%; height:calc(100% - 52px); }
-  #chart { position:absolute; inset:0; }
-  #overlay { position:absolute; inset:0; pointer-events:none; }
+  button { padding:8px 12px; border:none; border-radius:6px; background:#2a2e39; color:#d1d4dc; font-size:13px; cursor:pointer; }
+  button.active { background:#2962ff; color:#fff; }
+  .group { display:flex; gap:4px; background:#131722; padding:2px; border-radius:8px; }
+  #wrap { position:relative; width:100%; flex:1; overflow:hidden; }
+  #chart-container { position:absolute; inset:0; }
+  #overlay { position:absolute; inset:0; pointer-events:none; touch-action:none; }
+  #info-box { position:absolute; top:10px; right:10px; z-index:5; padding:8px 12px; border-radius:6px; background:rgba(30,34,45,0.95); font-size:12px; border:1px solid #2a2e39; display:flex; flex-direction:column; gap:4px; min-width:170px; pointer-events:none; }
+  .info-row { display:flex; justify-content:space-between; gap:10px; align-items:center; }
+  .badge { padding:2px 6px; border-radius:4px; font-weight:bold; font-size:10px; text-transform:uppercase; }
+  .badge.buy { background:#26a69a; color:#fff; }
+  .badge.sell { background:#ef5350; color:#fff; }
+  .badge.neutral { background:#787b86; color:#fff; }
+  #news-box { position:absolute; bottom:10px; left:10px; right:10px; z-index:5; padding:10px; border-radius:6px; background:rgba(30,34,45,0.95); font-size:11px; border:1px solid #2a2e39; display:none; flex-direction:column; gap:4px; max-height:120px; overflow-y:auto; }
+  #news-title { font-weight:bold; color:#f0b90b; margin-bottom:2px; display:flex; justify-content:space-between;}
 </style>
 </head>
 <body>
 <div id="toolbar">
-  <button data-sym="BTCUSDT" class="active">BTC</button>
-  <button data-sym="ETHUSDT">ETH</button>
-  <button data-sym="SOLUSDT">SOL</button>
-  <button id="drawBtn">✏️ Линия</button>
-  <button id="clearBtn">🗑 Очистить</button>
-  <span id="signal">…</span>
+  <div class="group">
+    <button id="modeSpot" class="active">Спот</button>
+    <button id="modeFutures">Фьюч</button>
+  </div>
+  <div class="group">
+    <button data-sym="BTCUSDT" class="active">BTC</button>
+    <button data-sym="ETHUSDT">ETH</button>
+    <button data-sym="SOLUSDT">SOL</button>
+  </div>
+  <div class="group">
+    <button data-tf="15m">15м</button>
+    <button data-tf="1h" class="active">1ч</button>
+    <button data-tf="4h">4ч</button>
+    <button data-tf="1d">1д</button>
+  </div>
+  <div class="group">
+    <button id="drawBtn">✏️</button>
+    <button id="clearBtn">🗑</button>
+    <button id="zoomInBtn">🔍+</button>
+    <button id="zoomOutBtn">🔍-</button>
+    <button id="maBtn">MA</button>
+    <button id="newsBtn">📰</button>
+  </div>
 </div>
+
 <div id="wrap">
-  <div id="chart"></div>
+  <div id="chart-container"></div>
   <canvas id="overlay"></canvas>
+  
+  <div id="info-box">
+    <div class="info-row"><span class="info-label">RSI(14):</span> <span id="rsi-text">-</span></div>
+    <div class="info-row"><span class="info-label">Сигнал:</span> <span id="signal-badge" class="badge neutral">-</span></div>
+    <div class="info-row"><span class="info-label">Причина:</span> <span id="reason-text" style="font-size:10px; color:#aaa;">-</span></div>
+    <div id="futures-info" style="display:none; border-top:1px solid #2a2e39; padding-top:4px; margin-top:4px;">
+      <div class="info-row"><span class="info-label">Funding:</span> <span id="funding-text">-</span></div>
+      <div class="info-row"><span class="info-label">OI:</span> <span id="oi-text">-</span></div>
+    </div>
+  </div>
+  
+  <div id="news-box">
+    <div id="news-title"><span>📰 Новости рынка</span><span id="news-close" style="cursor:pointer;">✕</span></div>
+    <div id="news-list">Загрузка...</div>
+  </div>
 </div>
 
 <script src="https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js"></script>
 <script>
-const wrap = document.getElementById('wrap');
-const chartEl = document.getElementById('chart');
+const chartContainer = document.getElementById('chart-container');
 const overlay = document.getElementById('overlay');
 const ctx = overlay.getContext('2d');
 
-const chart = LightweightCharts.createChart(chartEl, {
-  autoSize: true,
+let chart = LightweightCharts.createChart(chartContainer, {
   layout: { background: { color: '#131722' }, textColor: '#d1d4dc' },
   grid: { vertLines: { color: '#2a2e39' }, horzLines: { color: '#2a2e39' } },
   rightPriceScale: { borderColor: '#2a2e39' },
-  timeScale: { borderColor: '#2a2e39', timeVisible: true },
+  timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false },
+  crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+  autoSize: true,
 });
 
-const series = chart.addCandlestickSeries({
+let candleSeries = chart.addCandlestickSeries({
   upColor: '#26a69a', downColor: '#ef5350', borderVisible: false,
   wickUpColor: '#26a69a', wickDownColor: '#ef5350',
 });
+let maSeries = chart.addLineSeries({ color: '#f0b90b', lineWidth: 2, visible: false });
 
-function fitOverlay() {
-  const r = wrap.getBoundingClientRect();
-  overlay.width = r.width * devicePixelRatio;
-  overlay.height = r.height * devicePixelRatio;
-  overlay.style.width = r.width + 'px';
-  overlay.style.height = r.height + 'px';
-  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
-  redraw();
-}
-
-let drawings = [];
-try { drawings = JSON.parse(localStorage.getItem('drawings')||'[]'); } catch(e){}
+let drawings = JSON.parse(localStorage.getItem('drawings') || '[]');
 let drawMode = false, pending = null;
+let currentSym = 'BTCUSDT', currentTf = '1h', currentMarket = 'spot';
+let ws = null;
+let bars = []; let closes = [];
 
 function save() { localStorage.setItem('drawings', JSON.stringify(drawings)); }
+function fitOverlay() { const r = chartContainer.getBoundingClientRect(); overlay.width = r.width * devicePixelRatio; overlay.height = r.height * devicePixelRatio; overlay.style.width = r.width + 'px'; overlay.style.height = r.height + 'px'; ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); redraw(); }
+function redraw() { const r = chartContainer.getBoundingClientRect(); ctx.clearRect(0,0,r.width,r.height); const ts = chart.timeScale(); ctx.strokeStyle = '#f0b90b'; ctx.lineWidth = 2; for (const d of drawings) { const x1 = ts.timeToCoordinate(d.time1), y1 = candleSeries.priceToCoordinate(d.price1); const x2 = ts.timeToCoordinate(d.time2), y2 = candleSeries.priceToCoordinate(d.price2); if (x1==null||y1==null||x2==null||y2==null) continue; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); } if (pending && pending.time1) { const x = ts.timeToCoordinate(pending.time1), y = candleSeries.priceToCoordinate(pending.price1); if (x!=null&&y!=null){ ctx.fillStyle='#f0b90b'; ctx.beginPath(); ctx.arc(x,y,5,0,Math.PI*2); ctx.fill(); } } }
+chart.timeScale().subscribeVisibleLogicalRangeChange(redraw); window.addEventListener('resize', fitOverlay); setTimeout(fitOverlay, 200);
+overlay.style.pointerEvents = 'none';
+chartContainer.addEventListener('pointerdown', (e) => { if (!drawMode) return; const rect = chartContainer.getBoundingClientRect(); const x = e.clientX - rect.left; const y = e.clientY - rect.top; const time = chart.timeScale().coordinateToTime(x); const price = candleSeries.coordinateToPrice(y); if (time === null || price === null) return; if (!pending) { pending = { time1: time, price1: price }; redraw(); } else { pending.time2 = time; pending.price2 = price; drawings.push(pending); pending = null; save(); redraw(); } });
+document.getElementById('drawBtn').onclick = (e) => { drawMode = !drawMode; e.target.classList.toggle('active', drawMode); overlay.style.pointerEvents = drawMode ? 'auto' : 'none'; pending = null; redraw(); };
+document.getElementById('clearBtn').onclick = () => { if (confirm('Удалить рисунки?')) { drawings = []; pending = null; save(); redraw(); } };
+document.getElementById('zoomInBtn').onclick = () => { const ts = chart.timeScale(); const range = ts.getVisibleLogicalRange(); if (range) { const center = (range.from + range.to) / 2; ts.setVisibleLogicalRange({ from: center - (center - range.from)*0.7, to: center + (range.to - center)*0.7 }); } };
+document.getElementById('zoomOutBtn').onclick = () => { const ts = chart.timeScale(); const range = ts.getVisibleLogicalRange(); if (range) { const center = (range.from + range.to) / 2; ts.setVisibleLogicalRange({ from: center - (center - range.from)*1.4, to: center + (range.to - center)*1.4 }); } };
+let maVisible = false; document.getElementById('maBtn').onclick = (e) => { maVisible = !maVisible; e.target.classList.toggle('active', maVisible); maSeries.applyOptions({ visible: maVisible }); };
 
-function redraw() {
-  const r = wrap.getBoundingClientRect();
-  ctx.clearRect(0,0,r.width,r.height);
-  const ts = chart.timeScale();
-  ctx.strokeStyle = '#f0b90b'; ctx.lineWidth = 2;
-  for (const d of drawings) {
-    const x1 = ts.timeToCoordinate(d.time1), y1 = series.priceToCoordinate(d.price1);
-    const x2 = ts.timeToCoordinate(d.time2), y2 = series.priceToCoordinate(d.price2);
-    if (x1==null||y1==null||x2==null||y2==null) continue;
-    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
-  }
-  if (pending && pending.time1) {
-    const x = ts.timeToCoordinate(pending.time1), y = series.priceToCoordinate(pending.price1);
-    if (x!=null&&y!=null){ ctx.fillStyle='#f0b90b'; ctx.beginPath(); ctx.arc(x,y,4,0,7); ctx.fill(); }
-  }
+function calcRSI(prices, period = 14) {
+  if (prices.length <= period) return null;
+  let gains = 0, losses = 0;
+  for (let i = 1; i <= period; i++) { const diff = prices[i] - prices[i-1]; if (diff >= 0) gains += diff; else losses -= diff; }
+  let avgGain = gains / period, avgLoss = losses / period;
+  for (let i = period + 1; i < prices.length; i++) { const diff = prices[i] - prices[i-1]; if (diff >= 0) { avgGain = (avgGain * (period-1) + diff) / period; avgLoss = (avgLoss * (period-1)) / period; } else { avgGain = (avgGain * (period-1)) / period; avgLoss = (avgLoss * (period-1) - diff) / period; } }
+  if (avgLoss === 0) return 100;
+  return 100 - (100 / (1 + (avgGain / avgLoss)));
 }
 
-chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);
-window.addEventListener('resize', fitOverlay);
-setTimeout(fitOverlay, 200);
+function checkCandlePatterns() {
+  if (bars.length < 5) return null;
+  const last = bars[bars.length - 1]; const prev = bars[bars.length - 2];
+  const body = Math.abs(last.close - last.open); const range = last.high - last.low;
+  if (range > 0 && (last.low < last.open && last.low < last.close) && (last.high - Math.max(last.open, last.close)) < body * 0.3 && (Math.min(last.open, last.close) - last.low) > body * 2) return { signal: 'BUY', text: 'Молот' };
+  if (range > 0 && (last.high > last.open && last.high > last.close) && (Math.min(last.open, last.close) - last.low) < body * 0.3 && (last.high - Math.max(last.open, last.close)) > body * 2) return { signal: 'SELL', text: 'Падающая звезда' };
+  if (last.close > last.open && prev.close < prev.open && last.close > prev.open && last.open < prev.close) return { signal: 'BUY', text: 'Бычье поглощение' };
+  if (last.close < last.open && prev.close > prev.open && last.close < prev.open && last.open > prev.close) return { signal: 'SELL', text: 'Медвежье поглощение' };
+  return null;
+}
 
-chartEl.addEventListener('pointerdown', (e) => {
-  if (!drawMode) return;
-  const r = wrap.getBoundingClientRect();
-  const x = e.clientX - r.left, y = e.clientY - r.top;
-  const time = chart.timeScale().coordinateToTime(x);
-  const price = series.coordinateToPrice(y);
-  if (time==null||price==null) return;
-  if (!pending) { pending = { time1: time, price1: price }; redraw(); }
-  else {
-    pending.time2 = time; pending.price2 = price;
-    drawings.push(pending); pending = null; save(); redraw();
+function checkDivergence(rsiValues) {
+  if (rsiValues.length < 50) return null;
+  let lows = []; let highs = [];
+  for(let i = 5; i < bars.length - 5; i++) {
+    if (bars[i].low <= bars[i-1].low && bars[i].low <= bars[i-2].low && bars[i].low <= bars[i+1].low && bars[i].low <= bars[i+2].low) lows.push({ index: i, price: bars[i].low, rsi: rsiValues[i] });
+    if (bars[i].high >= bars[i-1].high && bars[i].high >= bars[i-2].high && bars[i].high >= bars[i+1].high && bars[i].high >= bars[i+2].high) highs.push({ index: i, price: bars[i].high, rsi: rsiValues[i] });
   }
-});
+  if (lows.length >= 2) { const last = lows[lows.length-1]; const prev = lows[lows.length-2]; if (last.price < prev.price && last.rsi > prev.rsi && last.rsi < 40) return { signal: 'BUY', text: 'Бычья дивергенция RSI' }; }
+  if (highs.length >= 2) { const last = highs[highs.length-1]; const prev = highs[highs.length-2]; if (last.price > prev.price && last.rsi < prev.rsi && last.rsi > 60) return { signal: 'SELL', text: 'Медвежья дивергенция RSI' }; }
+  return null;
+}
 
-document.getElementById('drawBtn').onclick = (e) => {
-  drawMode = !drawMode;
-  e.target.classList.toggle('active', drawMode);
-  pending = null; redraw();
-};
-document.getElementById('clearBtn').onclick = () => {
-  if (confirm('Удалить все рисунки?')) { drawings = []; pending = null; save(); redraw(); }
-};
+function analyzeMarket() {
+  if (closes.length < 20) return;
+  const rsi = calcRSI(closes);
+  document.getElementById('rsi-text').textContent = rsi ? rsi.toFixed(1) : '-';
+  let rsiHistory = [];
+  for(let i=14; i<closes.length; i++) rsiHistory.push(calcRSI(closes.slice(0, i+1)));
+  while(rsiHistory.length < closes.length) rsiHistory.unshift(null);
+  
+  let signal = 'HOLD'; let reason = '';
+  const div = checkDivergence(rsiHistory);
+  if (div) { signal = div.signal; reason = div.text; }
+  if (signal === 'HOLD') { const pat = checkCandlePatterns(); if (pat) { signal = pat.signal; reason = pat.text; } }
+  if (signal === 'HOLD') { if (rsi < 30) { signal = 'BUY'; reason = 'RSI перепродан'; } else if (rsi > 70) { signal = 'SELL'; reason = 'RSI перекуплен'; } }
+  
+  const badge = document.getElementById('signal-badge');
+  badge.textContent = signal;
+  badge.className = 'badge ' + (signal === 'BUY' ? 'buy' : signal === 'SELL' ? 'sell' : 'neutral');
+  document.getElementById('reason-text').textContent = reason || '-';
+}
 
-let ws = null;
-async function loadSymbol(sym) {
-  if (ws) { ws.close(); ws = null; }
-  series.setData([]);
+async function loadNews() {
+  const list = document.getElementById('news-list'); list.innerHTML = 'Загрузка...';
   try {
-    const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${sym}&interval=1h&limit=300`);
-    const bars = (await res.json()).map(k => ({ time: k[0]/1000, open:+k[1], high:+k[2], low:+k[3], close:+k[4] }));
-    series.setData(bars);
-  } catch (err) {
-    document.getElementById('signal').textContent = 'Ошибка загрузки данных';
-    return;
-  }
-  ws = new WebSocket(`wss://stream.binance.com:9443/ws/${sym.toLowerCase()}@kline_1m`);
-  ws.onmessage = (ev) => {
-    const k = JSON.parse(ev.data).k;
-    series.update({ time: k.t/1000, open:+k.o, high:+k.h, low:+k.l, close:+k.c });
-  };
-  const acts = ['BUY','SELL','HOLD'];
-  document.getElementById('signal').textContent = `${sym}: ${acts[Math.floor(Math.random()*3)]} (демо)`;
-  setTimeout(redraw, 300);
+    const res = await fetch('https://cryptocurrency.cv/api/news?limit=5');
+    const data = await res.json();
+    if (!data.articles || data.articles.length === 0) { list.innerHTML = 'Нет новостей'; return; }
+    list.innerHTML = data.articles.map(a => `<div style="margin-bottom:4px; border-bottom:1px solid #2a2e39; padding-bottom:2px;"><span style="color:${a.sentiment === 'positive' ? '#26a69a' : a.sentiment === 'negative' ? '#ef5350' : '#d1d4dc'};">●</span> <a href="${a.link}" target="_blank" style="color:#d1d4dc; text-decoration:none;">${a.title}</a> <span style="color:#787b86; font-size:9px;"> (${a.source})</span></div>`).join('');
+  } catch(e) { list.innerHTML = 'Ошибка загрузки новостей'; }
+}
+document.getElementById('newsBtn').onclick = () => { const box = document.getElementById('news-box'); box.style.display = box.style.display === 'none' ? 'flex' : 'none'; if (box.style.display === 'flex') loadNews(); };
+document.getElementById('news-close').onclick = () => { document.getElementById('news-box').style.display = 'none'; };
+
+async function fetchFuturesData(sym) {
+  try {
+    const fRes = await fetch(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${sym}`); const fData = await fRes.json();
+    const funding = parseFloat(fData.lastFundingRate) * 100;
+    document.getElementById('funding-text').textContent = funding.toFixed(4) + '%';
+    document.getElementById('funding-text').style.color = funding > 0 ? '#26a69a' : '#ef5350';
+    const oiRes = await fetch(`https://fapi.binance.com/fapi/v1/openInterest?symbol=${sym}`); const oiData = await oiRes.json();
+    document.getElementById('oi-text').textContent = parseFloat(oiData.openInterest).toLocaleString(undefined, {maximumFractionDigits: 0});
+  } catch(e) { document.getElementById('funding-text').textContent = 'ERR'; document.getElementById('oi-text').textContent = 'ERR'; }
 }
 
-document.querySelectorAll('#toolbar button[data-sym]').forEach(b => {
-  b.onclick = () => {
-    document.querySelectorAll('#toolbar button[data-sym]').forEach(x=>x.classList.remove('active'));
-    b.classList.add('active');
-    loadSymbol(b.dataset.sym);
+async function loadSymbol(sym, tf, market) {
+  if (ws) { ws.close(); ws = null; }
+  candleSeries.setData([]); maSeries.setData([]); closes = []; bars = [];
+  const isFutures = market === 'futures';
+  const baseUrl = isFutures ? 'https://fapi.binance.com/fapi/v1' : 'https://api.binance.com/api/v3';
+  const wsUrl = isFutures ? `wss://fstream.binance.com/ws/${sym.toLowerCase()}@kline_${tf}` : `wss://stream.binance.com:9443/ws/${sym.toLowerCase()}@kline_${tf}`;
+  document.getElementById('futures-info').style.display = isFutures ? 'block' : 'none';
+  if (isFutures) fetchFuturesData(sym);
+  
+  try {
+    const res = await fetch(`${baseUrl}/klines?symbol=${sym}&interval=${tf}&limit=300`);
+    const raw = await res.json();
+    bars = raw.map(k => ({ time: k[0]/1000, open:+k[1], high:+k[2], low:+k[3], close:+k[4] }));
+    candleSeries.setData(bars); closes = bars.map(b => b.close);
+    let maData = []; for(let i=20; i<bars.length; i++) { let sum = 0; for(let j=0; j<20; j++) sum += bars[i-j].close; maData.push({ time: bars[i].time, value: sum/20 }); }
+    maSeries.setData(maData); analyzeMarket();
+  } catch (err) { document.getElementById('signal-badge').textContent = 'ERR'; return; }
+  
+  ws = new WebSocket(wsUrl);
+  ws.onmessage = (ev) => {
+    const k = JSON.parse(ev.data).k; const bar = { time: k.t/1000, open:+k.o, high:+k.h, low:+k.l, close:+k.c };
+    candleSeries.update(bar);
+    if (bars.length > 0 && bars[bars.length-1].time === bar.time) { bars[bars.length-1] = bar; closes[closes.length-1] = bar.close; } else { bars.push(bar); closes.push(bar.close); }
+    if (bars.length > 500) { bars.shift(); closes.shift(); }
+    analyzeMarket(); if (isFutures) fetchFuturesData(sym); redraw();
   };
-});
+  setTimeout(redraw, 500);
+}
 
-loadSymbol('BTCUSDT');
+document.querySelectorAll('button[data-sym]').forEach(b => { b.onclick = () => { document.querySelectorAll('button[data-sym]').forEach(x=>x.classList.remove('active')); b.classList.add('active'); currentSym = b.dataset.sym; loadSymbol(currentSym, currentTf, currentMarket); }; });
+document.querySelectorAll('button[data-tf]').forEach(b => { b.onclick = () => { document.querySelectorAll('button[data-tf]').forEach(x=>x.classList.remove('active')); b.classList.add('active'); currentTf = b.dataset.tf; loadSymbol(currentSym, currentTf, currentMarket); }; });
+document.getElementById('modeSpot').onclick = (e) => { currentMarket = 'spot'; e.target.classList.add('active'); document.getElementById('modeFutures').classList.remove('active'); loadSymbol(currentSym, currentTf, currentMarket); };
+document.getElementById('modeFutures').onclick = (e) => { currentMarket = 'futures'; e.target.classList.add('active'); document.getElementById('modeSpot').classList.remove('active'); loadSymbol(currentSym, currentTf, currentMarket); };
+
+loadSymbol(currentSym, currentTf, currentMarket);
 </script>
 </body>
 </html>
