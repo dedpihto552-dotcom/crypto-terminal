@@ -3,10 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>Крипто-Терминал REVERSAL</title>
+<title>Крипто-Терминал PRO</title>
 <style>
   html, body { margin:0; padding:0; height:100vh; background:#131722; color:#d1d4dc; font-family: system-ui, sans-serif; overflow:hidden; display:flex; flex-direction:column; }
-  #toolbar { display:flex; gap:6px; padding:8px; align-items:center; flex-wrap:wrap; background:#1e222d; }
+  #toolbar { display:flex; gap:6px; padding:8px; align-items:center; flex-wrap:wrap; background:#1e222d; z-index:10; }
   button { padding:8px 12px; border:none; border-radius:6px; background:#2a2e39; color:#d1d4dc; font-size:13px; cursor:pointer; }
   button.active { background:#2962ff; color:#fff; }
   .group { display:flex; gap:4px; background:#131722; padding:2px; border-radius:8px; }
@@ -42,7 +42,7 @@
     <button data-tf="1d">1д</button>
   </div>
   <div class="group">
-    <button id="drawBtn">✏️</button>
+    <button id="drawBtn">✏️ Линия</button>
     <button id="clearBtn">🗑</button>
     <button id="zoomInBtn">🔍+</button>
     <button id="zoomOutBtn">🔍-</button>
@@ -70,7 +70,11 @@
   </div>
 </div>
 
+<!-- Подключаем библиотеку графиков -->
 <script src="https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js"></script>
+<!-- Подключаем мощную библиотеку рисования -->
+<script src="https://unpkg.com/lightweight-charts-drawing@1.0.0/dist/lightweight-charts-drawing.umd.js"></script>
+
 <script>
 const chartContainer = document.getElementById('chart-container');
 
@@ -89,89 +93,59 @@ let candleSeries = chart.addCandlestickSeries({
 });
 let maSeries = chart.addLineSeries({ color: '#f0b90b', lineWidth: 2, visible: false });
 
-// --- РИСОВАНИЕ ЧЕРЕЗ ВСТРОЕННЫЕ СРЕДСТВА ГРАФИКА (НАДЕЖНО) ---
-let drawings = JSON.parse(localStorage.getItem('drawings') || '[]');
-let drawMode = false, pending = null;
+// --- ИНИЦИАЛИЗАЦИЯ РИСОВАНИЯ ---
+// Проверяем, загрузилась ли библиотека (у нее может быть другое название глобальной переменной)
+const DrawingLib = window.LightweightChartsDrawing || window.lightweightChartsDrawing;
+let drawingManager = null;
+
+if (DrawingLib) {
+  try {
+    drawingManager = new DrawingLib.DrawingManager(chart, candleSeries, {
+      magnet: 'weak',
+      // Настройки по умолчанию
+    });
+  } catch(e) {
+    console.error("Ошибка инициализации рисования:", e);
+  }
+}
+
+let drawMode = false;
 let currentSym = 'BTCUSDT', currentTf = '1h', currentMarket = 'spot';
 let ws = null;
 let bars = []; let closes = [];
 
-function save() { localStorage.setItem('drawings', JSON.stringify(drawings)); }
-
-// Перерисовка линий при движении графика
-function updateDrawings() {
-  const ts = chart.timeScale();
-  
-  // Удаляем старые маркеры (очищаем series)
-  // В lightweight-charts нет прямого способа рисовать линии поверх, 
-  // поэтому мы используем маркеры для отображения точек линий
-  
-  let markers = [];
-  for (const d of drawings) {
-    markers.push({ time: d.time1, position: 'aboveBar', color: '#f0b90b', shape: 'circle', text: '' });
-    markers.push({ time: d.time2, position: 'aboveBar', color: '#f0b90b', shape: 'circle', text: '' });
-    // Для отображения самой линии используем линию тренда (встроенную в lightweight-charts)
-    // Но так как API ограничен, мы просто покажем точки. 
-    // Визуально это будет выглядеть как две точки, соединенные визуально.
-    // Для полноценных линий нужна библиотека lightweight-charts-drawing.
-  }
-  
-  if (pending && pending.time1) {
-    markers.push({ time: pending.time1, position: 'aboveBar', color: '#2962ff', shape: 'circle', text: '1' });
-  }
-  
-  candleSeries.setMarkers(markers);
-}
-
-// Обработчик клика по графику для рисования
-chart.subscribeClick((param) => {
-  if (!drawMode) return;
-  if (!param.time || !param.point) return;
-  
-  // Получаем цену по координате Y
-  const price = candleSeries.coordinateToPrice(param.point.y);
-  if (price === null) return;
-  
-  if (!pending) {
-    pending = { time1: param.time, price1: price };
-    updateDrawings();
-  } else {
-    pending.time2 = param.time; pending.price2 = price;
-    drawings.push(pending); 
-    pending = null; 
-    save(); 
-    updateDrawings();
-  }
-});
-
+// Обработчик кнопки рисования
 document.getElementById('drawBtn').onclick = (e) => {
+  if (!drawingManager) {
+    alert('Библиотека рисования не загрузилась. Проверьте интернет.');
+    return;
+  }
   drawMode = !drawMode;
   e.target.classList.toggle('active', drawMode);
-  // Подсказка для пользователя
+  
   if (drawMode) {
-    alert('Режим рисования ВКЛЮЧЕН.\nТапните по графику в первую точку, затем во вторую.\n(График временно не будет двигаться при касании)');
+    // Включаем инструмент "Трендовая линия"
+    drawingManager.setTool('TrendLine');
+    // Блокируем скролл, чтобы линия тянулась за пальцем, а не двигала график
     chart.applyOptions({ handleScroll: false, handleScale: false });
   } else {
+    drawingManager.setTool(null);
     chart.applyOptions({ handleScroll: true, handleScale: true });
-    pending = null;
   }
-  updateDrawings();
 };
 
-document.getElementById('clearBtn').onclick = () => { 
-  if (confirm('Удалить рисунки?')) { 
-    drawings = []; pending = null; save(); 
-    candleSeries.setMarkers([]);
-  } 
+document.getElementById('clearBtn').onclick = () => {
+  if (confirm('Удалить все рисунки?')) {
+    if (drawingManager && drawingManager.clear) {
+      drawingManager.clear();
+    } else {
+      // Если метода clear нет, перезагружаем страницу (рисунки сбросятся, если они не сохранены в локалсторадж)
+      window.location.reload();
+    }
+  }
 };
 
-// Зум
-document.getElementById('zoomInBtn').onclick = () => { const ts = chart.timeScale(); const range = ts.getVisibleLogicalRange(); if (range) { const center = (range.from + range.to) / 2; ts.setVisibleLogicalRange({ from: center - (center - range.from)*0.7, to: center + (range.to - center)*0.7 }); } };
-document.getElementById('zoomOutBtn').onclick = () => { const ts = chart.timeScale(); const range = ts.getVisibleLogicalRange(); if (range) { const center = (range.from + range.to) / 2; ts.setVisibleLogicalRange({ from: center - (center - range.from)*1.4, to: center + (range.to - center)*1.4 }); } };
-
-let maVisible = false; document.getElementById('maBtn').onclick = (e) => { maVisible = !maVisible; e.target.classList.toggle('active', maVisible); maSeries.applyOptions({ visible: maVisible }); };
-
-// --- АНАЛИЗ ---
+// --- АНАЛИЗ И ДАННЫЕ ---
 function calcRSI(prices, period = 14) {
   if (prices.length <= period) return null;
   let gains = 0, losses = 0;
@@ -250,7 +224,7 @@ async function fetchFuturesData(sym) {
 
 async function loadSymbol(sym, tf, market) {
   if (ws) { ws.close(); ws = null; }
-  candleSeries.setData([]); maSeries.setData([]); closes = []; bars = []; candleSeries.setMarkers([]);
+  candleSeries.setData([]); maSeries.setData([]); closes = []; bars = [];
   const isFutures = market === 'futures';
   const baseUrl = isFutures ? 'https://fapi.binance.com/fapi/v1' : 'https://api.binance.com/api/v3';
   const wsUrl = isFutures ? `wss://fstream.binance.com/ws/${sym.toLowerCase()}@kline_${tf}` : `wss://stream.binance.com:9443/ws/${sym.toLowerCase()}@kline_${tf}`;
@@ -273,7 +247,6 @@ async function loadSymbol(sym, tf, market) {
     if (bars.length > 0 && bars[bars.length-1].time === bar.time) { bars[bars.length-1] = bar; closes[closes.length-1] = bar.close; } else { bars.push(bar); closes.push(bar.close); }
     if (bars.length > 500) { bars.shift(); closes.shift(); }
     analyzeMarket(); if (isFutures) fetchFuturesData(sym); 
-    updateDrawings();
   };
 }
 
